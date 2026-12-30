@@ -1,0 +1,316 @@
+diff -ruN a/.env.example b/.env.example
+--- a/.env.example	2026-12-28 19:30:43.000000000 +0000
++++ b/.env.example	2026-12-29 03:36:24.000000000 +0000
+@@ -1,2 +1,2 @@
+ GEMINI_API_KEY=
+-GEMINI_MODEL=gemini-3.6-flash
++GEMINI_MODEL=gemini-3.8-flash
+diff -ruN a/app/api/analyze/route.ts b/app/api/analyze/route.ts
+--- a/app/api/analyze/route.ts	2026-12-28 19:30:43.000000000 +0000
++++ b/app/api/analyze/route.ts	2026-12-29 03:36:24.000000000 +0000
+@@ -14,13 +14,22 @@
+   if (!text.trim() || text.length > 5000) return Response.json({ error: "Paste between 1 and 5,000 characters." }, { status: 400 });
+ 
+   const sentences = split(text);
++  let why = "The AI reply could not be read.";
++  if (!process.env.GEMINI_API_KEY || !process.env.GEMINI_MODEL)
++    return Response.json({ mode: "rules", sentences, items: [], log: [], why: "GEMINI_API_KEY or GEMINI_MODEL is missing. Add both to .env.local and restart npm run dev." });
+   for (let attempt = 0; attempt < 2; attempt++) {
+     try {
+       const { items, log } = verify(text, sentences, (await extract(sentences)).items);
+       return Response.json({ mode: "full", sentences, items: await support(text, items), log });
+     } catch (e) {
+-      console.error("Analysis failed:", e instanceof Error ? e.name : "unknown");
++      const { status, name, message } = e as { status?: number; name?: string; message?: string };
++      console.error("Analysis failed:", status, name, message);
++      if (status === 404) why = "Gemini could not find the model named in GEMINI_MODEL.";
++      else if (status === 400 || status === 401 || status === 403) why = "Gemini rejected the key or request. Check GEMINI_API_KEY and the terminal message.";
++      else if (status === 429) why = "Gemini quota reached. Wait, or check your limits in AI Studio.";
++      else if (status && status >= 500) why = "Gemini is temporarily unavailable.";
++      else if (name === "TimeoutError" || name === "AbortError") why = "Gemini took too long to reply.";
+     }
+   }
+-  return Response.json({ mode: "rules", sentences, items: [], log: [] });
++  return Response.json({ mode: "rules", sentences, items: [], log: [], why });
+ }
+diff -ruN a/app/globals.css b/app/globals.css
+--- a/app/globals.css	2026-12-28 19:30:43.000000000 +0000
++++ b/app/globals.css	2026-12-29 03:36:24.000000000 +0000
+@@ -9,3 +9,7 @@
+ mark { background:#ffe37a; }
+ .item { border-left:6px solid; background:#fff; padding:.6rem .8rem; margin-bottom:.5rem; }
+ .confirmed { border-color:#1f8a5b; } .unclear { border-color:#d59a00; }
++.tabs { display:flex; gap:.25rem; flex-wrap:wrap; border-bottom:2px solid #14263d; margin-top:1.25rem; }
++.tabs button { background:none; color:#14263d; border-radius:4px 4px 0 0; }
++.tabs button[aria-current] { background:#14263d; color:#fff; }
++.item:not(.unclear):not(.confirmed) { border-color:#8aa0b8; }
+diff -ruN a/app/page.tsx b/app/page.tsx
+--- a/app/page.tsx	2026-12-28 19:30:43.000000000 +0000
++++ b/app/page.tsx	2026-12-29 03:36:24.000000000 +0000
+@@ -1,6 +1,7 @@
+ "use client";
+ import { useState } from "react";
+ import { fields, LABEL, questions, READINGS, slotStatus } from "../lib/checklist";
++import { formScript, message } from "../lib/form";
+ import { SLOTS, type Result, type Span } from "../lib/types";
+ 
+ const SAMPLE = "Need a modern website quickly. We don't need online payments. Maybe a blog later. I'll send photos.";
+@@ -15,6 +16,8 @@
+   const [edits, setEdits] = useState<Record<string, string>>({});
+   const [picks, setPicks] = useState<Record<number, string>>({});
+   const [copied, setCopied] = useState("");
++  const [tab, setTab] = useState("Review");
++  const [chosen, setChosen] = useState<Record<string, boolean>>({});
+ 
+   async function analyze() {
+     setBusy(true); setError("");
+@@ -22,7 +25,7 @@
+       const res = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) });
+       const data = await res.json();
+       if (!res.ok) throw new Error(data.error);
+-      setResult(data); setSource(text); setSpans([]); setEdits({}); setPicks({}); setCopied("");
++      setResult(data); setSource(text); setSpans([]); setEdits({}); setPicks({}); setCopied(""); setChosen({}); setTab("Review");
+     } catch (e) {
+       setError(e instanceof Error && e.message ? e.message : "Could not analyse. Your text is still here, so try again.");
+     } finally { setBusy(false); }
+@@ -46,9 +49,10 @@
+   const brief = fields(items);
+   const readings = READINGS.map((r, i) => ({ ...r, i, word: source.match(r.re)?.[0] })).filter(r => r.word);
+   const asks = [
+-    ...readings.filter(r => picks[r.i]).map(r => `When you say "${r.word}", do you mean ${r.a}, ${r.b}, or something else?`),
++    ...readings.filter(r => picks[r.i]).map(r => ({ q: `When you say "${r.word}", what do you mean?`, options: [r.a, r.b], multi: true })),
+     ...questions(items),
+   ];
++  const picked = asks.filter((x, n) => chosen[x.q] ?? n < 5);
+   const count = (s: string) => SLOTS.filter(k => slotStatus(items, k) === s).length;
+ 
+   return (
+@@ -65,52 +69,87 @@
+       </div>
+       {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
+       {result && (
+-        <div className="grid gap-6 lg:grid-cols-2 mt-4">
+-          <section>
+-            <h2>Original request</h2>
+-            <div className="source">{marked()}</div>
+-            <h2>Coverage map</h2>
+-            <ul>{result.sentences.map(s => {
+-              const used = items.some(i => i.spans.some(p => p.start < s.end && p.end > s.start));
+-              return <li key={s.id}><button className="plain text-left" onClick={() => setSpans([s])}>{used ? "✓ Used" : "○ Not used"}: {s.text}</button></li>;
+-            })}</ul>
+-            {readings.length > 0 && <h2>Words to pin down</h2>}
+-            {readings.map(r => (
+-              <fieldset key={r.i} className="item unclear">
+-                <legend>“{r.word}” could mean (neither is confirmed)</legend>
+-                <p>{r.a}, {r.b}, or something else.</p>
+-                <label><input type="checkbox" checked={!!picks[r.i]} onChange={e => setPicks({ ...picks, [r.i]: e.target.checked ? "yes" : "" })} /> Ask the client this</label>
+-              </fieldset>
+-            ))}
+-          </section>
+-          <section>
+-            {full ? <p>Checklist: {count("confirmed")} confirmed, {count("unclear")} unclear, {count("missing")} missing</p>
+-              : <p role="alert">The AI analysis did not run, so nothing was analysed or confirmed. Try again. Vague words and standard questions are still shown.</p>}
+-            <h2>Review</h2>
+-            {items.map(i => (
+-              <div key={i.id} className={`item ${i.status}`}>
+-                <button className="plain text-left" onClick={() => setSpans(i.spans)}>{i.status === "confirmed" ? "Confirmed" : "Unclear"}{i.polarity === "exclude" ? " (excluded)" : ""}: {i.claim}</button>
+-                <p className="text-sm">{i.spans.map(p => `“${source.slice(p.start, p.end)}”`).join(" and ")}</p>
+-                {i.reason && <p className="text-sm">{i.reason}</p>}
++        <>
++          {!full && <div role="alert" className="item unclear mt-4"><b>The AI analysis did not run.</b> {result.why} Nothing was analysed or confirmed.</div>}
++          <nav className="tabs" aria-label="Steps">
++            {["Review", "Brief", "Ask the client"].map(t => <button key={t} aria-current={tab === t ? "step" : undefined} onClick={() => setTab(t)}>{t}</button>)}
++          </nav>
++
++          {tab === "Review" && (
++            <div className="grid gap-6 lg:grid-cols-2">
++              <section className="lg:sticky lg:top-4 self-start">
++                <h2>Original request</h2>
++                <div className="source">{marked()}</div>
++                <h2>Coverage map</h2>
++                <ul>{result.sentences.map(s => {
++                  const used = items.some(i => i.spans.some(p => p.start < s.end && p.end > s.start));
++                  return <li key={s.id}><button className="plain text-left" onClick={() => setSpans([s])}>{!full ? "Not analysed" : used ? "✓ Used" : "○ Not used"}: {s.text}</button></li>;
++                })}</ul>
++              </section>
++              <section>
++                <h2>What the client said</h2>
++                {full && <p className="mb-2">Checklist: {count("confirmed")} confirmed, {count("unclear")} unclear, {count("missing")} missing</p>}
++                {items.map(i => (
++                  <div key={i.id} className={`item ${i.status}`}>
++                    <button className="plain text-left" onClick={() => setSpans(i.spans)}>{i.status === "confirmed" ? "Confirmed" : "Unclear"}{i.polarity === "exclude" ? " (excluded)" : ""}: {i.claim}</button>
++                    <p className="text-sm">{i.spans.map(p => `“${source.slice(p.start, p.end)}”`).join(" and ")}</p>
++                    {i.reason && <p className="text-sm">{i.reason}</p>}
++                  </div>
++                ))}
++                {full && <p>Missing: {SLOTS.filter(s => slotStatus(items, s) === "missing").map(s => LABEL[s]).join(", ") || "nothing on the checklist"}</p>}
++                {result.log.length > 0 && <details className="mt-4"><summary>Checks log ({result.log.length})</summary><ul>{result.log.map((l, n) => <li key={n}>{l.claim}: {l.reason}</li>)}</ul></details>}
++              </section>
++            </div>
++          )}
++
++          {tab === "Brief" && (
++            <section>
++              <h2>Editable brief</h2>
++              <div className="grid gap-3 md:grid-cols-2">
++                {brief.map(f => (
++                  <div key={f.key}>
++                    <label htmlFor={f.key}>{f.label}{f.key in edits && " (added by you)"}</label>
++                    {f.key in edits && <button className="plain ml-2" onClick={() => { const next = { ...edits }; delete next[f.key]; setEdits(next); }}>Revert</button>}
++                    <textarea id={f.key} rows={Math.max(2, f.value.split("\n").length)} value={edits[f.key] ?? f.value} onChange={e => setEdits({ ...edits, [f.key]: e.target.value })} />
++                  </div>
++                ))}
+               </div>
+-            ))}
+-            {full && <p>Missing: {SLOTS.filter(s => slotStatus(items, s) === "missing").map(s => LABEL[s]).join(", ") || "nothing on the checklist"}</p>}
+-            <h2>Editable brief</h2>
+-            {brief.map(f => (
+-              <div key={f.key} className="mb-2">
+-                <label htmlFor={f.key}>{f.label}{f.key in edits && " (added by you)"}</label>
+-                {f.key in edits && <button className="plain ml-2" onClick={() => { const next = { ...edits }; delete next[f.key]; setEdits(next); }}>Revert</button>}
+-                <textarea id={f.key} rows={f.value.split("\n").length} value={edits[f.key] ?? f.value} onChange={e => setEdits({ ...edits, [f.key]: e.target.value })} />
++              <button className="mt-3" onClick={() => copy("brief", brief.map(f => `${f.label}${f.key in edits ? " (added by you)" : ""}: ${edits[f.key] ?? f.value}`).join("\n"))}>{copied === "brief" ? "Brief copied" : "Copy brief"}</button>
++            </section>
++          )}
++
++          {tab === "Ask the client" && (
++            <section className="max-w-3xl">
++              {readings.length > 0 && <h2>Words to pin down</h2>}
++              {readings.map(r => (
++                <label key={r.i} className="item unclear block">
++                  <input type="checkbox" checked={!!picks[r.i]} onChange={e => setPicks({ ...picks, [r.i]: e.target.checked ? "yes" : "" })} /> Ask what “{r.word}” means: {r.a}, {r.b}, or something else
++                </label>
++              ))}
++              <h2>Choose questions ({picked.length} selected)</h2>
++              {asks.map((x, n) => (
++                <label key={x.q} className="item block">
++                  <input type="checkbox" checked={chosen[x.q] ?? n < 5} onChange={e => setChosen({ ...chosen, [x.q]: e.target.checked })} /> {x.q}
++                  {x.options.length > 0 && <span className="block text-sm ml-5">Choices: {x.options.join(", ")}</span>}
++                </label>
++              ))}
++              <div className="flex gap-3 mt-3 flex-wrap">
++                <button disabled={!picked.length} onClick={() => copy("message", message(picked))}>{copied === "message" ? "Message copied" : "Copy as message"}</button>
++                <button disabled={!picked.length} onClick={() => copy("form", formScript(picked))}>{copied === "form" ? "Script copied" : "Copy Google Form script"}</button>
+               </div>
+-            ))}
+-            <button onClick={() => copy("brief", brief.map(f => `${f.label}${f.key in edits ? " (added by you)" : ""}: ${edits[f.key] ?? f.value}`).join("\n"))}>{copied === "brief" ? "Brief copied" : "Copy brief"}</button>
+-            <h2>Questions for the client</h2>
+-            <ol className="list-decimal pl-5">{asks.slice(0, 5).map(q => <li key={q}>{q}</li>)}</ol>
+-            {asks.length > 5 && <details><summary>{asks.length - 5} more questions</summary><ul>{asks.slice(5).map(q => <li key={q}>{q}</li>)}</ul></details>}
+-            <button onClick={() => copy("questions", asks.slice(0, 5).map((q, n) => `${n + 1}. ${q}`).join("\n"))}>{copied === "questions" ? "Questions copied" : "Copy questions"}</button>
+-            {result.log.length > 0 && <details className="mt-4"><summary>Checks log ({result.log.length})</summary><ul>{result.log.map((l, n) => <li key={n}>{l.claim}: {l.reason}</li>)}</ul></details>}
+-          </section>
+-        </div>
++              <details className="mt-3">
++                <summary>How to make the Google Form</summary>
++                <ol className="list-decimal pl-5">
++                  <li>Open <a className="underline" href="https://script.google.com" target="_blank" rel="noreferrer">script.google.com</a> and start a new project.</li>
++                  <li>Replace the code with the copied script and save.</li>
++                  <li>Press Run and allow access to your Forms and Sheets.</li>
++                  <li>Copy the client link from the log. Test it in a private window before sending.</li>
++                  <li>Paste the client’s answers, in words, under the original request and analyse again.</li>
++                </ol>
++              </details>
++            </section>
++          )}
++        </>
+       )}
+     </main>
+   );
+diff -ruN a/lib/checklist.ts b/lib/checklist.ts
+--- a/lib/checklist.ts	2026-12-28 19:30:43.000000000 +0000
++++ b/lib/checklist.ts	2026-12-29 03:36:24.000000000 +0000
+@@ -27,11 +27,34 @@
+   ];
+ }
+ 
+-export function questions(items: Checked[]) {
+-  const conflicts = [...new Set(items.map(i => i.conflictGroup).filter(Boolean))].map(g =>
+-    `You mentioned both "${items.filter(i => i.conflictGroup === g).map(i => i.claim).join('" and "')}". Which should we follow?`);
+-  const rest = ORDER.filter(s => slotStatus(items, s) !== "confirmed")
+-    .map(s => items.find(i => i.slot === s && i.status === "unclear" && !i.conflictGroup && i.question)?.question || ASK[s]);
+-  const other = items.filter(i => i.slot === "other" && i.status === "unclear" && !i.conflictGroup && i.question).map(i => i.question);
++export type Ask = { q: string; options: string[]; multi: boolean };
++
++const OPTIONS: Record<string, string[]> = {
++  pages: ["Home", "About", "Services", "Contact", "Gallery", "Blog"],
++  features: ["Contact form", "WhatsApp button", "Online payments", "Booking", "Customer login", "Search"],
++  deadline: ["Within 2 weeks", "Within a month", "Within 3 months", "Flexible"],
++  budget: ["I have a fixed amount", "I have a range", "I need an estimate first"],
++  content: ["I will provide it", "Please create it", "We will share the work"],
++  done: ["Agreed pages are live", "Enquiries reach me", "I approve the final design"],
++  design: ["I have a logo and brand colours", "I will share example sites", "Please suggest options"],
++  purpose: ["Get enquiries", "Sell products", "Show my work", "Share information"],
++  audience: ["Local customers", "Customers across the country", "Other businesses", "Existing members"],
++  hosting: ["I have both", "Domain only", "Neither"],
++  revisions: ["1 round", "2 rounds", "3 rounds"],
++};
++const MULTI = ["pages", "features", "done", "purpose", "audience"];
++
++export function questions(items: Checked[]): Ask[] {
++  const conflicts = [...new Set(items.map(i => i.conflictGroup).filter(Boolean))].map(g => {
++    const claims = items.filter(i => i.conflictGroup === g).map(i => i.claim);
++    return { q: `These statements may conflict: "${claims.join('" and "')}". Which should we follow?`, options: claims.length > 1 ? claims : [], multi: false };
++  });
++  const excluded = items.filter(i => i.polarity === "exclude" && i.status === "confirmed").map(i => i.claim.toLowerCase());
++  const rest = ORDER.filter(s => slotStatus(items, s) !== "confirmed").map(s => ({
++    q: items.find(i => i.slot === s && i.status === "unclear" && !i.conflictGroup && i.question)?.question || ASK[s],
++    options: [...OPTIONS[s].filter(o => !excluded.some(x => x.includes(o.toLowerCase()))), "Not sure yet"],
++    multi: MULTI.includes(s),
++  }));
++  const other = items.filter(i => i.slot === "other" && i.status === "unclear" && !i.conflictGroup && i.question).map(i => ({ q: i.question, options: [], multi: false }));
+   return [...conflicts, ...rest, ...other];
+ }
+diff -ruN a/lib/form.ts b/lib/form.ts
+--- a/lib/form.ts	1970-01-01 00:00:00.000000000 +0000
++++ b/lib/form.ts	2026-12-29 03:36:24.000000000 +0000
+@@ -0,0 +1,23 @@
++import type { Ask } from "./checklist";
++
++export const message = (asks: Ask[]) => "A few questions before we start. Pick an option or answer in your own words.\n\n" +
++  asks.map((a, n) => `${n + 1}. ${a.q}` + (a.options.length ? "\n" + a.options.map((o, i) => `   ${String.fromCharCode(97 + i)}) ${o}`).join("\n") : "")).join("\n\n");
++
++// The user runs this once at script.google.com. No sign-in or API is needed inside BriefReady.
++export const formScript = (asks: Ask[]) => `function createClientForm() {
++  var asks = ${JSON.stringify(asks, null, 2)};
++  var form = FormApp.create("Website project questions");
++  form.setDescription("Choose what fits or write your own answer. Skip anything you are unsure about.");
++  asks.forEach(function (a) {
++    if (!a.options.length) { form.addParagraphTextItem().setTitle(a.q); return; }
++    var item = a.multi ? form.addCheckboxItem() : form.addMultipleChoiceItem();
++    item.setTitle(a.q).setChoiceValues(a.options).showOtherOption(true);
++  });
++  form.addParagraphTextItem().setTitle("Anything else we should know?");
++  var sheet = SpreadsheetApp.create("Website project answers");
++  form.setDestination(FormApp.DestinationType.SPREADSHEET, sheet.getId());
++  if (form.supportsAdvancedResponderPermissions()) form.setPublished(true);
++  Logger.log("Send this to your client: " + form.getPublishedUrl());
++  Logger.log("Answers are stored here: " + sheet.getUrl());
++}
++`;
+diff -ruN a/lib/gemini.ts b/lib/gemini.ts
+--- a/lib/gemini.ts	2026-12-28 19:30:43.000000000 +0000
++++ b/lib/gemini.ts	2026-12-29 03:36:24.000000000 +0000
+@@ -4,11 +4,12 @@
+ 
+ async function ask<T>(schema: z.ZodType<T>, system: string, data: unknown): Promise<T> {
+   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
++  const { $schema, ...jsonSchema } = z.toJSONSchema(schema);
+   const res = await ai.models.generateContent({
+     model: process.env.GEMINI_MODEL!,
+     contents: JSON.stringify(data),
+     config: { systemInstruction: system, responseMimeType: "application/json",
+-      responseJsonSchema: z.toJSONSchema(schema), abortSignal: AbortSignal.timeout(20000) },
++      responseJsonSchema: jsonSchema, abortSignal: AbortSignal.timeout(45000) },
+   });
+   return schema.parse(JSON.parse(res.text ?? ""));
+ }
+diff -ruN a/lib/types.ts b/lib/types.ts
+--- a/lib/types.ts	2026-12-28 19:30:43.000000000 +0000
++++ b/lib/types.ts	2026-12-29 03:36:24.000000000 +0000
+@@ -15,4 +15,4 @@
+ export type Span = { start: number; end: number };
+ export type Checked = RawItem & { id: string; spans: Span[]; reason: string };
+ export type Sentence = Span & { id: string; text: string };
+-export type Result = { mode: "full" | "rules"; sentences: Sentence[]; items: Checked[]; log: { claim: string; reason: string }[] };
++export type Result = { mode: "full" | "rules"; sentences: Sentence[]; items: Checked[]; log: { claim: string; reason: string }[]; why?: string };

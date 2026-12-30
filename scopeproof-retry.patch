@@ -1,0 +1,57 @@
+diff -ruN a/.env.example b/.env.example
+--- a/.env.example	2026-12-29 06:26:46.589422399 +0000
++++ b/.env.example	2026-12-29 06:26:46.592752372 +0000
+@@ -1,2 +1,3 @@
+ GEMINI_API_KEY=
+ GEMINI_MODEL=gemini-3.8-flash
++GEMINI_FALLBACK_MODEL=gemini-3.5-flash-lite
+diff -ruN a/app/api/analyze/route.ts b/app/api/analyze/route.ts
+--- a/app/api/analyze/route.ts	2026-12-29 06:26:46.589369324 +0000
++++ b/app/api/analyze/route.ts	2026-12-29 06:26:46.590654014 +0000
+@@ -29,6 +29,7 @@
+       else if (status === 429) why = "Gemini quota reached. Wait, or check your limits in AI Studio.";
+       else if (status && status >= 500) why = "Gemini is temporarily unavailable.";
+       else if (name === "TimeoutError" || name === "AbortError") why = "Gemini took too long to reply.";
++      if (status === 429 || (status ?? 0) >= 500 || name === "TimeoutError" || name === "AbortError") break; // already retried
+     }
+   }
+   return Response.json({ mode: "rules", sentences, items: [], log: [], why });
+diff -ruN a/lib/gemini.ts b/lib/gemini.ts
+--- a/lib/gemini.ts	2026-12-29 06:26:46.589449647 +0000
++++ b/lib/gemini.ts	2026-12-29 06:26:46.591754255 +0000
+@@ -5,13 +5,28 @@
+ async function ask<T>(schema: z.ZodType<T>, system: string, data: unknown): Promise<T> {
+   const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
+   const { $schema, ...jsonSchema } = z.toJSONSchema(schema);
+-  const res = await ai.models.generateContent({
+-    model: process.env.GEMINI_MODEL!,
+-    contents: JSON.stringify(data),
+-    config: { systemInstruction: system, responseMimeType: "application/json",
+-      responseJsonSchema: jsonSchema, abortSignal: AbortSignal.timeout(45000) },
+-  });
+-  return schema.parse(JSON.parse(res.text ?? ""));
++  // Try the main model twice, then a lighter backup twice. Only temporary errors are retried.
++  const main = process.env.GEMINI_MODEL!, backup = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.5-flash-lite";
++  let last: unknown;
++  for (const [i, model] of [main, main, backup, backup].entries()) {
++    if (i) await new Promise(done => setTimeout(done, i * 1000));
++    try {
++      const res = await ai.models.generateContent({
++        model,
++        contents: JSON.stringify(data),
++        config: { systemInstruction: system, responseMimeType: "application/json",
++          responseJsonSchema: jsonSchema, abortSignal: AbortSignal.timeout(20000) },
++      });
++      return schema.parse(JSON.parse(res.text ?? ""));
++    } catch (e) {
++      const { status, name } = e as { status?: number; name?: string };
++      console.error("Gemini call failed:", model, status ?? name);
++      const temporary = [429, 500, 502, 503, 504].includes(status ?? 0) || name === "TimeoutError" || name === "AbortError";
++      if (!temporary) throw e;
++      last = e;
++    }
++  }
++  throw last;
+ }
+ 
+ export const extract = (sentences: Sentence[]) => ask(Extraction,

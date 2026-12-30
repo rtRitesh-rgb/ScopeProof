@@ -1,0 +1,18 @@
+@import "tailwindcss";
+body { background:#f3f6f8; color:#14263d; font-family:"Segoe UI",system-ui,sans-serif; }
+h1 { font:700 2rem Georgia,serif; } h2 { font:700 1.15rem Georgia,serif; margin:1.5rem 0 .5rem; }
+textarea { width:100%; background:#fff; border:1px solid #b9c7d6; border-radius:4px; padding:.6rem; }
+button { background:#14263d; color:#fff; border-radius:4px; padding:.45rem .9rem; cursor:pointer; }
+button:disabled { opacity:.5; } button.plain { background:none; color:#14263d; text-decoration:underline; padding:.2rem; }
+:focus-visible { outline:3px solid #2f7de1; outline-offset:2px; }
+.source { white-space:pre-wrap; background:#fff; font:1.05rem/1.8 Georgia,serif; padding:1rem; border:1px solid #b9c7d6; }
+mark { background:#ffe37a; }
+.item { border-left:6px solid; background:#fff; padding:.6rem .8rem; margin-bottom:.5rem; }
+.confirmed { border-color:#1f8a5b; } .unclear { border-color:#d59a00; }
+.tabs { display:flex; gap:.25rem; flex-wrap:wrap; border-bottom:2px solid #14263d; margin-top:1.25rem; }
+.tabs button { background:none; color:#14263d; border-radius:4px 4px 0 0; }
+.tabs button[aria-current] { background:#14263d; color:#fff; }
+.item:not(.unclear):not(.confirmed) { border-color:#8aa0b8; }
+dialog { margin:auto; max-width:32rem; width:90%; padding:1.5rem; border-radius:8px; color:#14263d; }
+dialog::backdrop { background:rgb(20 38 61 / .65); }
+select { background:#fff; border:1px solid #b9c7d6; border-radius:4px; padding:.4rem; }
