@@ -27,6 +27,7 @@ export default function Page() {
   const [guide, setGuide] = useState(false);
   const [reply, setReply] = useState("");
   const [loaded, setLoaded] = useState(false);
+  const [filter, setFilter] = useState("all");
 
   useEffect(() => {
     try {
@@ -49,7 +50,7 @@ export default function Page() {
       const res = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: input }) });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      setResult(data); setSource(input); setText(input); setSpans([]); setCopied(""); setChosen({}); setReply(""); setTab("Review");
+      setResult(data); setSource(input); setText(input); setSpans([]); setCopied(""); setChosen({}); setReply(""); setTab("Review"); setFilter("all");
       if (!keep) { setEdits({}); setPicks({}); }
     } catch (e) {
       setError(e instanceof Error && e.message ? e.message : "Could not analyse. Your text is still here, so try again.");
@@ -58,15 +59,6 @@ export default function Page() {
 
   const copy = async (name: string, value: string) => {
     try { await navigator.clipboard.writeText(value); setCopied(name); } catch { setError("Copy failed. Select the text and copy it."); }
-  };
-
-  const marked = () => {
-    const out: React.ReactNode[] = []; let at = 0;
-    [...spans].sort((a, b) => a.start - b.start).forEach((s, i) => {
-      if (s.start < at) return;
-      out.push(source.slice(at, s.start), <mark key={i}>{source.slice(s.start, s.end)}</mark>); at = s.end;
-    });
-    return [...out, source.slice(at)];
   };
 
   const items = result?.items ?? [];
@@ -90,39 +82,87 @@ export default function Page() {
     if (next.length > 5000) setError("The request and answers together exceed 5,000 characters. Shorten the answers.");
     else analyze(next, true);
   };
-  const count = (s: string) => SLOTS.filter(k => slotStatus(items, k) === s).length;
+  const missing = SLOTS.filter(k => slotStatus(items, k) === "missing");
+  const confirmed = items.filter(i => i.status === "confirmed").length;
+  const demoted = items.filter(i => i.reason);
+  const shown = items.filter(i => filter === "all" || i.status === filter);
+  const filled = brief.filter(f => (edits[f.key] ?? f.value) !== "To be confirmed").length;
+
+  // Colour every quoted passage by status, and outline the one the user selected.
+  const marked = () => {
+    const all = items.flatMap(i => i.spans.map(p => ({ ...p, status: i.status })));
+    const cuts = [...new Set([0, source.length, ...[...all, ...spans].flatMap(p => [p.start, p.end])])].sort((a, b) => a - b);
+    return cuts.slice(0, -1).map((start, n) => {
+      const end = cuts[n + 1], part = source.slice(start, end);
+      const inside = (p: Span) => p.start <= start && p.end >= end;
+      const own = all.filter(inside), focus = spans.some(inside);
+      if (!own.length && !focus) return part;
+      const status = own.some(p => p.status === "unclear") ? "unclear" : own.length ? "confirmed" : "plainmark";
+      return <mark key={start} className={`${status}${focus ? " focus" : ""}`}>{part}</mark>;
+    });
+  };
 
   return (
     <main className="mx-auto max-w-6xl p-5">
       <Welcome open={guide} onClose={closeGuide} onDemo={() => setText(SAMPLES["Vague request"])} />
-      <div className="flex justify-between items-start gap-3">
+      <header className="top">
         <div><h1>ScopeProof</h1><p className="text-sm">A BriefReady project</p></div>
-        <button className="plain" onClick={() => setGuide(true)}>How it works</button>
+        <button className="ghost" onClick={() => setGuide(true)}>How it works</button>
+      </header>
+      <p className="lead">See what your client really said, and what you still need to ask.</p>
+      <div className="card">
+        <label htmlFor="req">Client request</label>
+        <textarea id="req" rows={4} maxLength={5000} value={text} onChange={e => setText(e.target.value)} placeholder="Paste the client’s message here" />
+        <div className="flex justify-between gap-3 text-sm flex-wrap">
+          <span>Your text is sent to Google’s Gemini. Do not paste confidential details.</span><span>{text.length} / 5,000</span>
+        </div>
+        <div className="flex gap-3 mt-2">
+          <button onClick={() => analyze()} disabled={busy || !text.trim()}>{busy ? "Analysing…" : "Analyse request"}</button>
+          <button className="ghost" onClick={clear}>Clear</button>
+        </div>
+        {busy && <p role="status" className="mt-2">Reading the request, matching quotes and double-checking confirmed items. This can take up to a minute.</p>}
       </div>
-      <p className="mb-3">Paste one client request. Nothing counts as confirmed without the client’s words.</p>
-      <label htmlFor="req">Client request</label>
-      <textarea id="req" rows={5} maxLength={5000} value={text} onChange={e => setText(e.target.value)} />
-      <p className="text-sm">Your text is sent to Google’s Gemini. Do not paste confidential details.</p>
-      <div className="flex gap-3 mt-2">
-        <button onClick={() => analyze()} disabled={busy || !text.trim()}>{busy ? "Analysing…" : "Analyse request"}</button>
-        <select aria-label="Load a sample request" value="" onChange={e => setText(SAMPLES[e.target.value])}>
-          <option value="" disabled>Load a sample…</option>
-          {Object.keys(SAMPLES).map(k => <option key={k}>{k}</option>)}
-        </select>
-        <button className="plain" onClick={clear}>Clear</button>
-      </div>
+      {!result && !busy && (
+        <section>
+          <h2>Or run a sample</h2>
+          <div className="grid gap-3 md:grid-cols-3">
+            {Object.entries(SAMPLES).map(([name, value]) => (
+              <button key={name} className="sample" onClick={() => analyze(value)}><b>{name}</b><span>“{value}”</span></button>
+            ))}
+          </div>
+        </section>
+      )}
       {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
       {result && (
         <>
           {!full && <div role="alert" className="item unclear mt-4"><b>The AI analysis did not run.</b> {result.why} Nothing was analysed or confirmed.</div>}
+          {full && (
+            <>
+              <div className="tiles">
+                {[["confirmed", confirmed, "Confirmed"], ["unclear", items.length - confirmed, "Unclear"]].map(([key, n, label]) => (
+                  <button key={key} className={`tile ${key}`} aria-pressed={filter === key} onClick={() => { setFilter(filter === key ? "all" : String(key)); setTab("Review"); }}><b>{n}</b>{label}</button>
+                ))}
+                <button className="tile missing" onClick={() => setTab("Ask the client")}><b>{missing.length}</b>Missing, ask the client</button>
+              </div>
+              <details className="card">
+                <summary>How this was checked: {items.length} items kept, {demoted.length} marked down, {result.log.length} rejected</summary>
+                <p className="mt-2">Each kept item has a quote found in the request. Rules and a second AI check can only lower certainty. Review the results yourself, because these checks can miss things.</p>
+                <ul className="list-disc pl-5">
+                  {demoted.map(i => <li key={i.id}>{i.claim}: {i.reason}</li>)}
+                  {result.log.map((l, n) => <li key={n}>Rejected “{l.claim}”: {l.reason}</li>)}
+                </ul>
+              </details>
+            </>
+          )}
           <nav className="tabs" aria-label="Steps">
-            {["Review", "Brief", "Ask the client"].map(t => <button key={t} aria-current={tab === t ? "step" : undefined} onClick={() => setTab(t)}>{t}</button>)}
+            {["Review", "Brief", "Ask the client"].map(t => <button key={t} aria-current={tab === t ? "step" : undefined} onClick={() => setTab(t)}>{t}{t === "Brief" ? ` (${filled}/${brief.length} filled)` : t === "Ask the client" ? ` (${picked.length})` : ""}</button>)}
           </nav>
 
           {tab === "Review" && (
             <div className="grid gap-6 lg:grid-cols-2">
               <section className="lg:sticky lg:top-4 self-start">
                 <h2>Original request</h2>
+                {full && <p className="text-sm mb-2"><mark className="confirmed">Confirmed</mark> <mark className="unclear">Unclear</mark> Plain text was not used.</p>}
                 <div className="source">{marked()}</div>
                 <h2>Coverage map</h2>
                 <ul>{result.sentences.map(s => {
@@ -132,16 +172,16 @@ export default function Page() {
               </section>
               <section>
                 <h2>What the client said</h2>
-                {full && <p className="mb-2">Checklist: {count("confirmed")} confirmed, {count("unclear")} unclear, {count("missing")} missing</p>}
-                {items.map(i => (
-                  <div key={i.id} className={`item ${i.status}`}>
-                    <button className="plain text-left" onClick={() => setSpans(i.spans)}>{i.status === "confirmed" ? "Confirmed" : "Unclear"}{i.polarity === "exclude" ? " (excluded)" : ""}: {i.claim}</button>
-                    <p className="text-sm">{i.spans.map(p => `“${source.slice(p.start, p.end)}”`).join(" and ")}</p>
-                    {i.reason && <p className="text-sm">{i.reason}</p>}
-                  </div>
+                {filter !== "all" && <button className="ghost mb-2" onClick={() => setFilter("all")}>Show all items</button>}
+                {shown.map(i => (
+                  <button key={i.id} className={`item ${i.status}`} onClick={() => setSpans(i.spans)}>
+                    <span className="tag">{i.status === "confirmed" ? "Confirmed" : "Unclear"}{i.polarity === "exclude" ? ", excluded" : ""}</span>
+                    <b>{i.claim}</b>
+                    <span className="quote">{i.spans.map(p => `“${source.slice(p.start, p.end)}”`).join(" and ")}</span>
+                    {i.reason && <span className="text-sm">Why: {i.reason}</span>}
+                  </button>
                 ))}
-                {full && <p>Missing: {SLOTS.filter(s => slotStatus(items, s) === "missing").map(s => LABEL[s]).join(", ") || "nothing on the checklist"}</p>}
-                {result.log.length > 0 && <details className="mt-4"><summary>Checks log ({result.log.length})</summary><ul>{result.log.map((l, n) => <li key={n}>{l.claim}: {l.reason}</li>)}</ul></details>}
+                {full && <><h2>Nobody said</h2><ul className="chips">{missing.map(k => <li key={k}>{LABEL[k]}</li>)}</ul></>}
               </section>
             </div>
           )}
@@ -152,7 +192,8 @@ export default function Page() {
               <div className="grid gap-3 md:grid-cols-2">
                 {brief.map(f => (
                   <div key={f.key}>
-                    <label htmlFor={f.key}>{f.label}{f.key in edits && " (added by you)"}</label>
+                    <label htmlFor={f.key}>{f.label}</label>
+                    <span className="tag ml-2">{f.key in edits ? "Added by you" : f.value === "To be confirmed" ? "To be confirmed" : "From client"}</span>
                     {f.key in edits && <button className="plain ml-2" onClick={() => { const next = { ...edits }; delete next[f.key]; setEdits(next); }}>Revert</button>}
                     <textarea id={f.key} rows={Math.max(2, f.value.split("\n").length)} value={edits[f.key] ?? f.value} onChange={e => setEdits({ ...edits, [f.key]: e.target.value })} />
                   </div>
@@ -160,7 +201,8 @@ export default function Page() {
               </div>
               <div className="flex gap-3 mt-3">
                 <button onClick={() => copy("brief", briefText())}>{copied === "brief" ? "Brief copied" : "Copy brief"}</button>
-                <button onClick={download}>Download brief</button>
+                <button className="ghost" onClick={download}>Download brief</button>
+                <button className="ghost" onClick={() => window.print()}>Print or save as PDF</button>
               </div>
             </section>
           )}
@@ -202,6 +244,12 @@ export default function Page() {
           )}
         </>
       )}
+      <div className="print-only">
+        <h1>Project brief</h1>
+        {brief.map(f => <p key={f.key}><b>{f.label}{f.key in edits ? " (added by you)" : ""}:</b> {edits[f.key] ?? f.value}</p>)}
+        <h2>Open questions</h2>
+        <ul>{picked.map(x => <li key={x.q}>{x.q}</li>)}</ul>
+      </div>
     </main>
   );
 }

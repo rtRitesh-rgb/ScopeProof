@@ -1,0 +1,259 @@
+diff --git a/app/globals.css b/app/globals.css
+index e7c9c84..c3824dc 100644
+--- a/app/globals.css
++++ b/app/globals.css
+@@ -1,18 +1,39 @@
+ @import "tailwindcss";
+-body { background:#f3f6f8; color:#14263d; font-family:"Segoe UI",system-ui,sans-serif; }
+-h1 { font:700 2rem Georgia,serif; } h2 { font:700 1.15rem Georgia,serif; margin:1.5rem 0 .5rem; }
+-textarea { width:100%; background:#fff; border:1px solid #b9c7d6; border-radius:4px; padding:.6rem; }
+-button { background:#14263d; color:#fff; border-radius:4px; padding:.45rem .9rem; cursor:pointer; }
+-button:disabled { opacity:.5; } button.plain { background:none; color:#14263d; text-decoration:underline; padding:.2rem; }
++:root { --ink:#14263d; --line:#c9d5e2; --green:#1f8a5b; --amber:#c98d00; }
++body { background:#eef2f6; color:var(--ink); font-family:"Segoe UI",system-ui,sans-serif; }
++h1 { font:700 2.2rem Georgia,serif; } h2 { font:700 1.15rem Georgia,serif; margin:1.5rem 0 .5rem; }
++.top { display:flex; justify-content:space-between; align-items:start; gap:1rem; }
++.lead { font:1.25rem Georgia,serif; margin:.75rem 0; }
++.card { background:#fff; border:1px solid var(--line); border-radius:8px; padding:1rem; margin-top:.75rem; }
++summary { cursor:pointer; font-weight:600; }
++textarea { width:100%; background:#fff; border:1px solid var(--line); border-radius:4px; padding:.6rem; }
++button { background:var(--ink); color:#fff; border-radius:4px; padding:.5rem 1rem; cursor:pointer; }
++button:disabled { opacity:.5; cursor:default; }
++button.plain { background:none; color:var(--ink); text-decoration:underline; padding:.2rem; }
++button.ghost { background:#fff; color:var(--ink); border:1px solid var(--ink); }
+ :focus-visible { outline:3px solid #2f7de1; outline-offset:2px; }
+-.source { white-space:pre-wrap; background:#fff; font:1.05rem/1.8 Georgia,serif; padding:1rem; border:1px solid #b9c7d6; }
+-mark { background:#ffe37a; }
+-.item { border-left:6px solid; background:#fff; padding:.6rem .8rem; margin-bottom:.5rem; }
+-.confirmed { border-color:#1f8a5b; } .unclear { border-color:#d59a00; }
+-.tabs { display:flex; gap:.25rem; flex-wrap:wrap; border-bottom:2px solid #14263d; margin-top:1.25rem; }
+-.tabs button { background:none; color:#14263d; border-radius:4px 4px 0 0; }
+-.tabs button[aria-current] { background:#14263d; color:#fff; }
+-.item:not(.unclear):not(.confirmed) { border-color:#8aa0b8; }
+-dialog { margin:auto; max-width:32rem; width:90%; padding:1.5rem; border-radius:8px; color:#14263d; }
++button.sample { background:#fff; color:var(--ink); border:1px solid var(--line); text-align:left; padding:1rem; display:flex; flex-direction:column; gap:.4rem; }
++button.sample:hover { border-color:var(--ink); }
++.tiles { display:grid; grid-template-columns:repeat(3,1fr); gap:.75rem; margin-top:1rem; }
++button.tile { background:#fff; color:var(--ink); border-top:6px solid #8aa0b8; text-align:left; }
++.tile b { display:block; font:700 2rem Georgia,serif; }
++button.tile[aria-pressed="true"] { outline:2px solid var(--ink); }
++.source { white-space:pre-wrap; background:#fff; font:1.1rem/2 Georgia,serif; padding:1.25rem; border:1px solid var(--line); }
++mark { background:#ffe37a; color:inherit; padding:.1rem 0; }
++mark.confirmed { background:#c9ecd8; } mark.unclear { background:#ffe3a1; } mark.plainmark { background:#dce8f7; }
++mark.focus { outline:2px solid var(--ink); }
++.item { display:block; border-left:6px solid #8aa0b8; background:#fff; padding:.7rem .9rem; margin-bottom:.5rem; }
++button.item { width:100%; color:var(--ink); text-align:left; }
++.item > b, .item > .quote, .item > span.text-sm { display:block; }
++.quote { font-family:Georgia,serif; font-style:italic; }
++.tag { font-size:.8rem; color:#52657d; }
++.confirmed.item, .tile.confirmed { border-color:var(--green); } .unclear.item, .tile.unclear { border-color:var(--amber); }
++.chips { display:flex; flex-wrap:wrap; gap:.4rem; }
++.chips li { border:1px dashed #6b7f98; border-radius:999px; padding:.2rem .7rem; }
++.tabs { display:flex; gap:.25rem; flex-wrap:wrap; border-bottom:2px solid var(--ink); margin-top:1.25rem; }
++.tabs button { background:none; color:var(--ink); border-radius:4px 4px 0 0; }
++.tabs button[aria-current] { background:var(--ink); color:#fff; }
++dialog { margin:auto; max-width:32rem; width:90%; padding:1.5rem; border-radius:8px; color:var(--ink); }
+ dialog::backdrop { background:rgb(20 38 61 / .65); }
+-select { background:#fff; border:1px solid #b9c7d6; border-radius:4px; padding:.4rem; }
++.print-only { display:none; }
++@media print { body { background:#fff; } main > :not(.print-only) { display:none !important; } .print-only { display:block; white-space:pre-line; } }
+diff --git a/app/page.tsx b/app/page.tsx
+index 50df16b..03989e6 100644
+--- a/app/page.tsx
++++ b/app/page.tsx
+@@ -27,6 +27,7 @@ export default function Page() {
+   const [guide, setGuide] = useState(false);
+   const [reply, setReply] = useState("");
+   const [loaded, setLoaded] = useState(false);
++  const [filter, setFilter] = useState("all");
+ 
+   useEffect(() => {
+     try {
+@@ -49,7 +50,7 @@ export default function Page() {
+       const res = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: input }) });
+       const data = await res.json();
+       if (!res.ok) throw new Error(data.error);
+-      setResult(data); setSource(input); setText(input); setSpans([]); setCopied(""); setChosen({}); setReply(""); setTab("Review");
++      setResult(data); setSource(input); setText(input); setSpans([]); setCopied(""); setChosen({}); setReply(""); setTab("Review"); setFilter("all");
+       if (!keep) { setEdits({}); setPicks({}); }
+     } catch (e) {
+       setError(e instanceof Error && e.message ? e.message : "Could not analyse. Your text is still here, so try again.");
+@@ -60,15 +61,6 @@ export default function Page() {
+     try { await navigator.clipboard.writeText(value); setCopied(name); } catch { setError("Copy failed. Select the text and copy it."); }
+   };
+ 
+-  const marked = () => {
+-    const out: React.ReactNode[] = []; let at = 0;
+-    [...spans].sort((a, b) => a.start - b.start).forEach((s, i) => {
+-      if (s.start < at) return;
+-      out.push(source.slice(at, s.start), <mark key={i}>{source.slice(s.start, s.end)}</mark>); at = s.end;
+-    });
+-    return [...out, source.slice(at)];
+-  };
+-
+   const items = result?.items ?? [];
+   const full = result?.mode === "full";
+   const brief = fields(items);
+@@ -90,39 +82,87 @@ export default function Page() {
+     if (next.length > 5000) setError("The request and answers together exceed 5,000 characters. Shorten the answers.");
+     else analyze(next, true);
+   };
+-  const count = (s: string) => SLOTS.filter(k => slotStatus(items, k) === s).length;
++  const missing = SLOTS.filter(k => slotStatus(items, k) === "missing");
++  const confirmed = items.filter(i => i.status === "confirmed").length;
++  const demoted = items.filter(i => i.reason);
++  const shown = items.filter(i => filter === "all" || i.status === filter);
++  const filled = brief.filter(f => (edits[f.key] ?? f.value) !== "To be confirmed").length;
++
++  // Colour every quoted passage by status, and outline the one the user selected.
++  const marked = () => {
++    const all = items.flatMap(i => i.spans.map(p => ({ ...p, status: i.status })));
++    const cuts = [...new Set([0, source.length, ...[...all, ...spans].flatMap(p => [p.start, p.end])])].sort((a, b) => a - b);
++    return cuts.slice(0, -1).map((start, n) => {
++      const end = cuts[n + 1], part = source.slice(start, end);
++      const inside = (p: Span) => p.start <= start && p.end >= end;
++      const own = all.filter(inside), focus = spans.some(inside);
++      if (!own.length && !focus) return part;
++      const status = own.some(p => p.status === "unclear") ? "unclear" : own.length ? "confirmed" : "plainmark";
++      return <mark key={start} className={`${status}${focus ? " focus" : ""}`}>{part}</mark>;
++    });
++  };
+ 
+   return (
+     <main className="mx-auto max-w-6xl p-5">
+       <Welcome open={guide} onClose={closeGuide} onDemo={() => setText(SAMPLES["Vague request"])} />
+-      <div className="flex justify-between items-start gap-3">
++      <header className="top">
+         <div><h1>ScopeProof</h1><p className="text-sm">A BriefReady project</p></div>
+-        <button className="plain" onClick={() => setGuide(true)}>How it works</button>
+-      </div>
+-      <p className="mb-3">Paste one client request. Nothing counts as confirmed without the client’s words.</p>
+-      <label htmlFor="req">Client request</label>
+-      <textarea id="req" rows={5} maxLength={5000} value={text} onChange={e => setText(e.target.value)} />
+-      <p className="text-sm">Your text is sent to Google’s Gemini. Do not paste confidential details.</p>
+-      <div className="flex gap-3 mt-2">
+-        <button onClick={() => analyze()} disabled={busy || !text.trim()}>{busy ? "Analysing…" : "Analyse request"}</button>
+-        <select aria-label="Load a sample request" value="" onChange={e => setText(SAMPLES[e.target.value])}>
+-          <option value="" disabled>Load a sample…</option>
+-          {Object.keys(SAMPLES).map(k => <option key={k}>{k}</option>)}
+-        </select>
+-        <button className="plain" onClick={clear}>Clear</button>
++        <button className="ghost" onClick={() => setGuide(true)}>How it works</button>
++      </header>
++      <p className="lead">See what your client really said, and what you still need to ask.</p>
++      <div className="card">
++        <label htmlFor="req">Client request</label>
++        <textarea id="req" rows={4} maxLength={5000} value={text} onChange={e => setText(e.target.value)} placeholder="Paste the client’s message here" />
++        <div className="flex justify-between gap-3 text-sm flex-wrap">
++          <span>Your text is sent to Google’s Gemini. Do not paste confidential details.</span><span>{text.length} / 5,000</span>
++        </div>
++        <div className="flex gap-3 mt-2">
++          <button onClick={() => analyze()} disabled={busy || !text.trim()}>{busy ? "Analysing…" : "Analyse request"}</button>
++          <button className="ghost" onClick={clear}>Clear</button>
++        </div>
++        {busy && <p role="status" className="mt-2">Reading the request, matching quotes and double-checking confirmed items. This can take up to a minute.</p>}
+       </div>
++      {!result && !busy && (
++        <section>
++          <h2>Or run a sample</h2>
++          <div className="grid gap-3 md:grid-cols-3">
++            {Object.entries(SAMPLES).map(([name, value]) => (
++              <button key={name} className="sample" onClick={() => analyze(value)}><b>{name}</b><span>“{value}”</span></button>
++            ))}
++          </div>
++        </section>
++      )}
+       {error && <p role="alert" className="mt-2 text-red-700">{error}</p>}
+       {result && (
+         <>
+           {!full && <div role="alert" className="item unclear mt-4"><b>The AI analysis did not run.</b> {result.why} Nothing was analysed or confirmed.</div>}
++          {full && (
++            <>
++              <div className="tiles">
++                {[["confirmed", confirmed, "Confirmed"], ["unclear", items.length - confirmed, "Unclear"]].map(([key, n, label]) => (
++                  <button key={key} className={`tile ${key}`} aria-pressed={filter === key} onClick={() => { setFilter(filter === key ? "all" : String(key)); setTab("Review"); }}><b>{n}</b>{label}</button>
++                ))}
++                <button className="tile missing" onClick={() => setTab("Ask the client")}><b>{missing.length}</b>Missing, ask the client</button>
++              </div>
++              <details className="card">
++                <summary>How this was checked: {items.length} items kept, {demoted.length} marked down, {result.log.length} rejected</summary>
++                <p className="mt-2">Each kept item has a quote found in the request. Rules and a second AI check can only lower certainty. Review the results yourself, because these checks can miss things.</p>
++                <ul className="list-disc pl-5">
++                  {demoted.map(i => <li key={i.id}>{i.claim}: {i.reason}</li>)}
++                  {result.log.map((l, n) => <li key={n}>Rejected “{l.claim}”: {l.reason}</li>)}
++                </ul>
++              </details>
++            </>
++          )}
+           <nav className="tabs" aria-label="Steps">
+-            {["Review", "Brief", "Ask the client"].map(t => <button key={t} aria-current={tab === t ? "step" : undefined} onClick={() => setTab(t)}>{t}</button>)}
++            {["Review", "Brief", "Ask the client"].map(t => <button key={t} aria-current={tab === t ? "step" : undefined} onClick={() => setTab(t)}>{t}{t === "Brief" ? ` (${filled}/${brief.length} filled)` : t === "Ask the client" ? ` (${picked.length})` : ""}</button>)}
+           </nav>
+ 
+           {tab === "Review" && (
+             <div className="grid gap-6 lg:grid-cols-2">
+               <section className="lg:sticky lg:top-4 self-start">
+                 <h2>Original request</h2>
++                {full && <p className="text-sm mb-2"><mark className="confirmed">Confirmed</mark> <mark className="unclear">Unclear</mark> Plain text was not used.</p>}
+                 <div className="source">{marked()}</div>
+                 <h2>Coverage map</h2>
+                 <ul>{result.sentences.map(s => {
+@@ -132,16 +172,16 @@ export default function Page() {
+               </section>
+               <section>
+                 <h2>What the client said</h2>
+-                {full && <p className="mb-2">Checklist: {count("confirmed")} confirmed, {count("unclear")} unclear, {count("missing")} missing</p>}
+-                {items.map(i => (
+-                  <div key={i.id} className={`item ${i.status}`}>
+-                    <button className="plain text-left" onClick={() => setSpans(i.spans)}>{i.status === "confirmed" ? "Confirmed" : "Unclear"}{i.polarity === "exclude" ? " (excluded)" : ""}: {i.claim}</button>
+-                    <p className="text-sm">{i.spans.map(p => `“${source.slice(p.start, p.end)}”`).join(" and ")}</p>
+-                    {i.reason && <p className="text-sm">{i.reason}</p>}
+-                  </div>
++                {filter !== "all" && <button className="ghost mb-2" onClick={() => setFilter("all")}>Show all items</button>}
++                {shown.map(i => (
++                  <button key={i.id} className={`item ${i.status}`} onClick={() => setSpans(i.spans)}>
++                    <span className="tag">{i.status === "confirmed" ? "Confirmed" : "Unclear"}{i.polarity === "exclude" ? ", excluded" : ""}</span>
++                    <b>{i.claim}</b>
++                    <span className="quote">{i.spans.map(p => `“${source.slice(p.start, p.end)}”`).join(" and ")}</span>
++                    {i.reason && <span className="text-sm">Why: {i.reason}</span>}
++                  </button>
+                 ))}
+-                {full && <p>Missing: {SLOTS.filter(s => slotStatus(items, s) === "missing").map(s => LABEL[s]).join(", ") || "nothing on the checklist"}</p>}
+-                {result.log.length > 0 && <details className="mt-4"><summary>Checks log ({result.log.length})</summary><ul>{result.log.map((l, n) => <li key={n}>{l.claim}: {l.reason}</li>)}</ul></details>}
++                {full && <><h2>Nobody said</h2><ul className="chips">{missing.map(k => <li key={k}>{LABEL[k]}</li>)}</ul></>}
+               </section>
+             </div>
+           )}
+@@ -152,7 +192,8 @@ export default function Page() {
+               <div className="grid gap-3 md:grid-cols-2">
+                 {brief.map(f => (
+                   <div key={f.key}>
+-                    <label htmlFor={f.key}>{f.label}{f.key in edits && " (added by you)"}</label>
++                    <label htmlFor={f.key}>{f.label}</label>
++                    <span className="tag ml-2">{f.key in edits ? "Added by you" : f.value === "To be confirmed" ? "To be confirmed" : "From client"}</span>
+                     {f.key in edits && <button className="plain ml-2" onClick={() => { const next = { ...edits }; delete next[f.key]; setEdits(next); }}>Revert</button>}
+                     <textarea id={f.key} rows={Math.max(2, f.value.split("\n").length)} value={edits[f.key] ?? f.value} onChange={e => setEdits({ ...edits, [f.key]: e.target.value })} />
+                   </div>
+@@ -160,7 +201,8 @@ export default function Page() {
+               </div>
+               <div className="flex gap-3 mt-3">
+                 <button onClick={() => copy("brief", briefText())}>{copied === "brief" ? "Brief copied" : "Copy brief"}</button>
+-                <button onClick={download}>Download brief</button>
++                <button className="ghost" onClick={download}>Download brief</button>
++                <button className="ghost" onClick={() => window.print()}>Print or save as PDF</button>
+               </div>
+             </section>
+           )}
+@@ -202,6 +244,12 @@ export default function Page() {
+           )}
+         </>
+       )}
++      <div className="print-only">
++        <h1>Project brief</h1>
++        {brief.map(f => <p key={f.key}><b>{f.label}{f.key in edits ? " (added by you)" : ""}:</b> {edits[f.key] ?? f.value}</p>)}
++        <h2>Open questions</h2>
++        <ul>{picked.map(x => <li key={x.q}>{x.q}</li>)}</ul>
++      </div>
+     </main>
+   );
+ }
